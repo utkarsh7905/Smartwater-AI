@@ -8,6 +8,17 @@ venv/
 node_modules/
 .DS_Store
 *.pdf
+*.png
+*.md
+*.html
+*.csv
 test.pdf
 test_output.json
 *.log
+convert_to_pdf.py
+generate_pdf.py
+generate_ui_pdf.py
+generate_diag_pdf.py
+ui_design_writeup.md
+app.js
+styles.css
