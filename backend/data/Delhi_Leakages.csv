@@ -1,0 +1,6 @@
+Leak_ID,Timestamp,Start_Time,End_Time,Pipe_ID,Zone,Location,Severity,Flow_Impact_LPS,Pressure_Drop_Bar,Status
+LK-DJB-001,2026-01-16 10:00:00,2026-01-16 10:00:00,2026-01-16 11:00:00,P-DWK-007,Dwarka,Sector 21 Main Line,Critical,450.5,2.8,Detected
+LK-DJB-002,2026-01-14 14:30:00,2026-01-14 14:30:00,2026-01-14 16:45:00,P-ROH-003,Rohini,Sector 7 Distribution,High,180.2,1.5,Repaired
+LK-DJB-003,2026-01-17 08:15:00,2026-01-17 08:15:00,,P-SAK-012,Saket,J-Block Branch Line,Medium,85.4,0.9,Active
+LK-DJB-004,2026-01-12 22:00:00,2026-01-12 22:00:00,2026-01-13 04:30:00,P-LNR-005,Lajpat Nagar,Ring Road Junction,High,220.8,1.8,Repaired
+LK-DJB-005,2026-01-18 06:45:00,2026-01-18 06:45:00,,P-MVR-009,Mayur Vihar,Phase-I Main,Critical,380.2,2.4,Predicted
