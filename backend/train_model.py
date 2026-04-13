@@ -1,351 +1,256 @@
-"""
-SmartWater AI - LSTM Model Training Script
-Trains a real LSTM neural network on SCADA pressure data for leak detection.
+# Script to train the LSTM model on BattLeDIM pressure data
+# run: python train_model.py
 
-Usage:
-    python train_model.py
-
-What this does:
-    1. Loads your SCADA pressure & flow CSV data
-    2. Creates "leak" vs "normal" labeled windows from the data
-    3. Augments the data (since dataset is small) to create more training samples
-    4. Trains an LSTM model to classify: normal / warning / critical
-    5. Saves the trained model as 'models/lstm_leak_predictor.h5'
-"""
-
-import os
 import numpy as np
 import pandas as pd
 from pathlib import Path
+import os
 
-# ===================================
-# Configuration
-# ===================================
-
+# paths
 DATA_DIR = Path(__file__).parent / "data"
-MODEL_DIR = Path(__file__).parent / "models"
-MODEL_PATH = MODEL_DIR / "lstm_leak_predictor.h5"
+MODELS_DIR = Path(__file__).parent / "models"
+MODELS_DIR.mkdir(exist_ok=True)
 
-SEQUENCE_LENGTH = 10      # Number of timesteps per input window
-EPOCHS = 50               # Training epochs
-BATCH_SIZE = 16           # Batch size
-VALIDATION_SPLIT = 0.2    # 20% validation data
-AUGMENT_FACTOR = 20       # How many augmented copies to create (small dataset needs this)
+PRESSURE_FILE = DATA_DIR / "2018_SCADA_Pressures.csv"
+LEAKS_FILE = DATA_DIR / "Leakages_Year1.csv"
 
+# model params
+WINDOW = 24        # 2 hours of 5-min readings
+EPOCHS = 50
+BATCH = 32
+LSTM1 = 64
+LSTM2 = 32
+DROPOUT = 0.3
 
-# ===================================
-# Step 1: Load Data
-# ===================================
-
-def load_pressure_data():
-    """Load the real BattLeDIM 2018 SCADA pressure data."""
-    print("\n[Step 1] Loading real BattLeDIM pressure data...")
-    
-    dfs = []
-    
-    # Load real 2018 SCADA Pressures (BattLeDIM L-Town)
-    scada_path = DATA_DIR / "2018_SCADA_Pressures.csv"
-    if scada_path.exists():
-        df = pd.read_csv(scada_path, parse_dates=["Timestamp"])
-        df = df.set_index("Timestamp")
-        print(f"  ✓ BattLeDIM pressures: {len(df)} rows × {len(df.columns)} sensors")
-        dfs.append(df)
-    
-    if not dfs:
-        raise FileNotFoundError("No pressure CSV files found in data/")
-    
-    return dfs
+# selected sensors (near leak locations)
+SENSORS = {
+    'n1': 'S-001', 'n4': 'S-002', 'n31': 'S-003',
+    'n54': 'S-004', 'n163': 'S-005', 'n288': 'S-006'
+}
 
 
-def load_leak_events():
-    """Load real BattLeDIM leak events for labeling."""
-    print("\n[Step 2] Loading real leak events...")
+def load_data():
+    """load pressure CSV and normalize"""
+    print("[+] Loading pressure data...")
+    df = pd.read_csv(PRESSURE_FILE, parse_dates=['Timestamp'])
     
-    leak_path = DATA_DIR / "Leakages_Year1.csv"
-    if leak_path.exists():
-        leaks = pd.read_csv(leak_path, parse_dates=["Timestamp", "Start_Time", "End_Time"])
-        print(f"  ✓ Found {len(leaks)} real BattLeDIM leak events")
-        return leaks
+    # just keep our 6 sensors
+    cols = ['Timestamp'] + list(SENSORS.keys())
+    cols = [c for c in cols if c in df.columns]
+    df = df[cols]
     
-    print("  ⚠ No leak file found, will use pressure drops to detect leaks")
-    return None
+    # mWC to Bar
+    for col in df.columns[1:]:
+        df[col] = df[col] / 10.197
+    
+    print(f"[+] Loaded {len(df)} timesteps, {len(cols)-1} sensors")
+    
+    # load leak events for labeling
+    if LEAKS_FILE.exists():
+        leaks = pd.read_csv(LEAKS_FILE, parse_dates=['Timestamp', 'Start_Time', 'End_Time'])
+        print(f"[+] {len(leaks)} leak events loaded")
+    else:
+        leaks = pd.DataFrame()
+        print("[!] No leak labels found")
+    
+    return df, leaks
 
 
-# ===================================
-# Step 2: Create Training Sequences
-# ===================================
-
-def create_labeled_sequences(pressure_df, leak_threshold_drop=0.3):
-    """
-    Create labeled sequences from pressure data.
+def create_labels(df, leaks):
+    """assign labels: 0=normal, 1=warning, 2=critical"""
+    labels = np.zeros(len(df))
     
-    Labels:
-        0 = Normal (stable pressure)
-        1 = Warning (pressure declining)
-        2 = Critical (sharp pressure drop - likely leak)
-    """
-    print("\n[Step 3] Creating labeled sequences...")
+    if leaks.empty:
+        return labels
     
-    values = pressure_df.values  # shape: (timesteps, sensors)
-    
-    # Normalize each sensor column to 0-1 range
-    col_min = values.min(axis=0)
-    col_max = values.max(axis=0)
-    col_range = col_max - col_min
-    col_range[col_range == 0] = 1  # avoid divide by zero
-    normalized = (values - col_min) / col_range
-    
-    sequences = []
-    labels = []
-    
-    num_sensors = normalized.shape[1]
-    
-    for sensor_idx in range(num_sensors):
-        sensor_data = normalized[:, sensor_idx]
+    for _, leak in leaks.iterrows():
+        start = leak.get('Start_Time')
+        end = leak.get('End_Time')
+        ltype = leak.get('Leak_Type', 'unknown')
         
-        for i in range(len(sensor_data) - SEQUENCE_LENGTH):
-            window = sensor_data[i : i + SEQUENCE_LENGTH]
-            
-            # Calculate features for labeling
-            pressure_drop = window[0] - window[-1]   # positive = dropping
-            pressure_std = np.std(window)
-            min_val = np.min(window)
-            
-            # Label based on pressure behavior
-            if pressure_drop > leak_threshold_drop or min_val < 0.15:
-                label = 2  # Critical - sharp drop (leak pattern)
-            elif pressure_drop > 0.15 or pressure_std > 0.15:
-                label = 1  # Warning - unstable/declining
-            else:
-                label = 0  # Normal - stable
-            
-            sequences.append(window)
-            labels.append(label)
-    
-    X = np.array(sequences)
-    y = np.array(labels)
-    
-    # Count labels
-    unique, counts = np.unique(y, return_counts=True)
-    label_names = {0: "Normal", 1: "Warning", 2: "Critical"}
-    for u, c in zip(unique, counts):
-        print(f"  {label_names[u]}: {c} samples")
-    
-    return X, y
-
-
-# ===================================
-# Step 3: Data Augmentation
-# ===================================
-
-def augment_data(X, y, factor=AUGMENT_FACTOR):
-    """
-    Augment small dataset by adding noise and creating variations.
-    This is important because we have limited training data.
-    """
-    print(f"\n[Step 4] Augmenting data (×{factor})...")
-    
-    X_aug = [X]
-    y_aug = [y]
-    
-    for i in range(factor):
-        # Add Gaussian noise (different amount each time)
-        noise_level = np.random.uniform(0.01, 0.05)
-        X_noisy = X + np.random.normal(0, noise_level, X.shape)
-        X_noisy = np.clip(X_noisy, 0, 1)  # Keep in valid range
+        if pd.isna(start):
+            continue
         
-        # Slight time shift (jitter)
-        if np.random.random() > 0.5:
-            X_shifted = np.roll(X_noisy, shift=np.random.randint(-2, 3), axis=1)
+        mask = df['Timestamp'] >= start
+        if pd.notna(end):
+            mask = mask & (df['Timestamp'] <= end)
+        
+        if ltype == 'burst':
+            labels[mask] = 2  # critical
         else:
-            X_shifted = X_noisy
+            labels[mask] = 1  # warning
+    
+    counts = [np.sum(labels==i) for i in range(3)]
+    print(f"[+] Labels: Normal={counts[0]}, Warning={counts[1]}, Critical={counts[2]}")
+    return labels
+
+
+def normalize(data):
+    """minmax normalize each column to 0-1"""
+    mins = data.min(axis=0)
+    maxs = data.max(axis=0)
+    ranges = maxs - mins
+    ranges[ranges == 0] = 1  # avoid divide by zero
+    return (data - mins) / ranges, mins, maxs
+
+
+def make_windows(data, labels, window=WINDOW):
+    """create sliding windows for LSTM input"""
+    X, y = [], []
+    for i in range(window, len(data)):
+        X.append(data[i-window:i])
+        y.append(labels[i])
+    return np.array(X), np.array(y)
+
+
+def augment_data(X, y, target_count=None):
+    """oversample minority classes with noise injection"""
+    classes, counts = np.unique(y, return_counts=True)
+    if target_count is None:
+        target_count = int(max(counts) * 0.8)  # dont go full 1:1
+    
+    X_aug, y_aug = list(X), list(y)
+    
+    for cls in classes:
+        cls_indices = np.where(y == cls)[0]
+        if len(cls_indices) >= target_count:
+            continue
         
-        # Slight scaling
-        scale = np.random.uniform(0.95, 1.05)
-        X_scaled = np.clip(X_shifted * scale, 0, 1)
-        
-        X_aug.append(X_scaled)
-        y_aug.append(y)
+        needed = target_count - len(cls_indices)
+        for _ in range(needed):
+            idx = np.random.choice(cls_indices)
+            sample = X[idx].copy()
+            # add noise
+            noise = np.random.normal(0, 0.02, sample.shape)
+            sample = sample + noise
+            # small scale change
+            scale = np.random.uniform(0.97, 1.03)
+            sample = sample * scale
+            X_aug.append(sample)
+            y_aug.append(cls)
     
-    X_final = np.concatenate(X_aug, axis=0)
-    y_final = np.concatenate(y_aug, axis=0)
-    
-    print(f"  Original: {len(X)} samples → Augmented: {len(X_final)} samples")
-    
-    return X_final, y_final
+    return np.array(X_aug), np.array(y_aug)
 
 
-# ===================================
-# Step 4: Build & Train LSTM Model
-# ===================================
-
-def build_and_train_model(X_train, y_train):
-    """Build and train the LSTM neural network."""
-    print("\n[Step 5] Building LSTM model...")
-    
-    # Import TensorFlow here so the rest of the script works without it
+def build_model(input_shape, num_classes=3):
+    """build the stacked LSTM"""
     try:
-        import tensorflow as tf
         from tensorflow.keras.models import Sequential
         from tensorflow.keras.layers import LSTM, Dense, Dropout, BatchNormalization
-        from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
-        from tensorflow.keras.utils import to_categorical
+        from tensorflow.keras.optimizers import Adam
     except ImportError:
-        print("\n  ❌ TensorFlow is not installed!")
-        print("  Run: pip install tensorflow")
-        print("  Or if you're on a newer Python: pip install tensorflow-cpu")
+        print("[!] TensorFlow not installed. Run: pip install tensorflow")
         return None
     
-    # Reshape for LSTM: (samples, timesteps, features)
-    X_train = X_train.reshape(X_train.shape[0], X_train.shape[1], 1)
-    
-    # One-hot encode labels (3 classes: normal, warning, critical)
-    y_train_cat = to_categorical(y_train, num_classes=3)
-    
-    # Shuffle data
-    indices = np.random.permutation(len(X_train))
-    X_train = X_train[indices]
-    y_train_cat = y_train_cat[indices]
-    
-    # Build the model
     model = Sequential([
-        # First LSTM layer - learns temporal patterns
-        LSTM(64, input_shape=(SEQUENCE_LENGTH, 1), return_sequences=True),
+        LSTM(LSTM1, return_sequences=True, input_shape=input_shape),
         BatchNormalization(),
-        Dropout(0.3),
+        Dropout(DROPOUT),
         
-        # Second LSTM layer - learns higher-level patterns
-        LSTM(32, return_sequences=False),
+        LSTM(LSTM2, return_sequences=False),
         BatchNormalization(),
-        Dropout(0.3),
+        Dropout(DROPOUT),
         
-        # Dense layers for classification
         Dense(16, activation='relu'),
         Dropout(0.2),
-        
-        # Output: 3 classes (normal, warning, critical)
-        Dense(3, activation='softmax')
+        Dense(num_classes, activation='softmax')
     ])
     
     model.compile(
-        optimizer='adam',
+        optimizer=Adam(learning_rate=0.001),
         loss='categorical_crossentropy',
         metrics=['accuracy']
     )
     
     model.summary()
+    return model
+
+
+def train():
+    """main training function"""
+    df, leaks = load_data()
+    labels = create_labels(df, leaks)
     
-    # Callbacks
+    # get pressure values as numpy array
+    sensor_cols = [c for c in df.columns if c != 'Timestamp']
+    data = df[sensor_cols].values
+    
+    # normalize
+    data_norm, mins, maxs = normalize(data)
+    print(f"[+] Data shape: {data_norm.shape}")
+    
+    # create windows
+    X, y = make_windows(data_norm, labels)
+    print(f"[+] Windows: X={X.shape}, y={y.shape}")
+    
+    # chronological split (no random shuffling for time series)
+    n = len(X)
+    train_end = int(n * 0.7)
+    val_end = int(n * 0.85)
+    
+    X_train, y_train = X[:train_end], y[:train_end]
+    X_val, y_val = X[train_end:val_end], y[train_end:val_end]
+    X_test, y_test = X[val_end:], y[val_end:]
+    
+    print(f"[+] Split: train={len(X_train)}, val={len(X_val)}, test={len(X_test)}")
+    
+    # augment training data
+    X_train, y_train = augment_data(X_train, y_train)
+    print(f"[+] After augmentation: {len(X_train)} samples")
+    
+    # shuffle training data
+    idx = np.random.permutation(len(X_train))
+    X_train, y_train = X_train[idx], y_train[idx]
+    
+    # one-hot encode labels
+    from tensorflow.keras.utils import to_categorical
+    from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
+    
+    y_train_cat = to_categorical(y_train, 3)
+    y_val_cat = to_categorical(y_val, 3)
+    y_test_cat = to_categorical(y_test, 3)
+    
+    # build and train
+    model = build_model(X_train.shape[1:])
+    if model is None:
+        return
+    
     callbacks = [
-        EarlyStopping(
-            monitor='val_loss',
-            patience=10,
-            restore_best_weights=True,
-            verbose=1
-        ),
-        ReduceLROnPlateau(
-            monitor='val_loss',
-            factor=0.5,
-            patience=5,
-            min_lr=1e-6,
-            verbose=1
-        )
+        EarlyStopping(patience=8, restore_best_weights=True, verbose=1),
+        ReduceLROnPlateau(factor=0.5, patience=4, verbose=1)
     ]
     
-    # Train
-    print(f"\n[Step 6] Training for {EPOCHS} epochs...")
-    print("=" * 50)
-    
+    print("\n[+] Training...")
     history = model.fit(
         X_train, y_train_cat,
+        validation_data=(X_val, y_val_cat),
         epochs=EPOCHS,
-        batch_size=BATCH_SIZE,
-        validation_split=VALIDATION_SPLIT,
+        batch_size=BATCH,
         callbacks=callbacks,
         verbose=1
     )
     
-    # Print results
-    final_acc = history.history['accuracy'][-1]
-    final_val_acc = history.history['val_accuracy'][-1]
-    print(f"\n  ✓ Training Accuracy:   {final_acc:.2%}")
-    print(f"  ✓ Validation Accuracy: {final_val_acc:.2%}")
+    # evaluate
+    print("\n[+] Evaluating...")
+    loss, acc = model.evaluate(X_test, y_test_cat, verbose=0)
+    print(f"[+] Test accuracy: {acc:.4f}")
+    print(f"[+] Test loss: {loss:.4f}")
     
-    return model
-
-
-# ===================================
-# Step 5: Save Model
-# ===================================
-
-def save_model(model):
-    """Save the trained model."""
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    # save model
+    h5_path = MODELS_DIR / "lstm_leak_predictor.h5"
+    keras_path = MODELS_DIR / "lstm_leak_predictor.keras"
     
-    model.save(str(MODEL_PATH))
-    print(f"\n[Step 7] Model saved to: {MODEL_PATH}")
+    model.save(str(h5_path))
+    print(f"[+] Saved: {h5_path}")
     
-    # Also save as .keras format (newer TF versions prefer this)
-    keras_path = MODEL_DIR / "lstm_leak_predictor.keras"
     try:
         model.save(str(keras_path))
-        print(f"  Also saved as: {keras_path}")
-    except Exception:
-        pass  # .keras format may not be available in older TF
+        print(f"[+] Saved: {keras_path}")
+    except:
+        pass
     
-    # Print model file size
-    size_mb = os.path.getsize(MODEL_PATH) / (1024 * 1024)
-    print(f"  Model size: {size_mb:.2f} MB")
-
-
-# ===================================
-# Main Training Pipeline
-# ===================================
-
-def main():
-    print("=" * 60)
-    print("  SmartWater AI - LSTM Model Training")
-    print("=" * 60)
-    
-    # 1. Load data
-    pressure_dfs = load_pressure_data()
-    leak_events = load_leak_events()
-    
-    # 2. Create sequences from all pressure datasets
-    all_X = []
-    all_y = []
-    
-    for df in pressure_dfs:
-        X, y = create_labeled_sequences(df)
-        all_X.append(X)
-        all_y.append(y)
-    
-    X = np.concatenate(all_X, axis=0)
-    y = np.concatenate(all_y, axis=0)
-    
-    print(f"\n  Total raw sequences: {len(X)}")
-    
-    # 3. Augment data
-    X_aug, y_aug = augment_data(X, y)
-    
-    # 4. Build and train
-    model = build_and_train_model(X_aug, y_aug)
-    
-    if model is None:
-        print("\n❌ Training failed. Please install TensorFlow:")
-        print("   pip install tensorflow")
-        return
-    
-    # 5. Save
-    save_model(model)
-    
-    print("\n" + "=" * 60)
-    print("  ✅ Training Complete!")
-    print("=" * 60)
-    print(f"\n  Your trained model is at: {MODEL_PATH}")
-    print("  The dashboard will automatically use it on next restart.")
-    print()
+    print("\n[+] Done! Restart the server to use the trained model.")
 
 
 if __name__ == "__main__":
-    main()
+    train()

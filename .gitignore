@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 .env
 venv/
+.venv/
 *.h5
 *.keras
 node_modules/
@@ -19,6 +20,14 @@ convert_to_pdf.py
 generate_pdf.py
 generate_ui_pdf.py
 generate_diag_pdf.py
+generate_full_report.py
+generate_litreview_pdf.py
+generate_methodology_pdf.py
+generate_pptx.py
+generate_result_analysis_pdf.py
 ui_design_writeup.md
 app.js
 styles.css
+*.pptx
+eval_charts/
+~$*
