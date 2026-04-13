@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SmartWater AI Dashboard</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app">
+        <!-- header -->
+        <header class="header">
+            <div class="logo">
+                <span class="logo-icon">💧</span>
+                <h1>SmartWater AI</h1>
+            </div>
+            <nav class="nav-tabs">
+                <button class="tab active" data-tab="overview">Overview</button>
+                <button class="tab" data-tab="network">Network Map</button>
+                <button class="tab" data-tab="analytics">Analytics</button>
+                <button class="tab" data-tab="predictions">Predictions</button>
+            </nav>
+            <div class="header-right">
+                <span class="status-dot"></span>
+                <span id="connection-status">Connecting...</span>
+            </div>
+        </header>
+
+        <!-- main content area -->
+        <main class="main-content">
+
+            <!-- overview tab -->
+            <section id="tab-overview" class="tab-content active">
+                <!-- KPI cards -->
+                <div class="kpi-row">
+                    <div class="kpi-card">
+                        <div class="kpi-label">Avg Pressure</div>
+                        <div class="kpi-value" id="kpi-pressure">--</div>
+                        <div class="kpi-unit">Bar</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Total Flow</div>
+                        <div class="kpi-value" id="kpi-flow">--</div>
+                        <div class="kpi-unit">L/s</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">Active Alerts</div>
+                        <div class="kpi-value" id="kpi-alerts">--</div>
+                        <div class="kpi-unit">alerts</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">AI Confidence</div>
+                        <div class="kpi-value" id="kpi-confidence">--</div>
+                        <div class="kpi-unit">%</div>
+                    </div>
+                </div>
+
+                <!-- sensor readings -->
+                <div class="section-header">
+                    <h2>Live Sensor Readings</h2>
+                    <button class="btn-refresh" onclick="refreshSensors()">Refresh</button>
+                </div>
+                <div class="sensor-grid" id="sensor-grid">
+                    <!-- filled by JS -->
+                </div>
+
+                <!-- zone status -->
+                <div class="section-header">
+                    <h2>Zone Status</h2>
+                </div>
+                <div class="zone-grid" id="zone-grid">
+                    <!-- filled by JS -->
+                </div>
+            </section>
+
+            <!-- network map tab -->
+            <section id="tab-network" class="tab-content">
+                <h2>Digital Twin - Network Map</h2>
+                <div class="network-container">
+                    <svg id="network-svg" viewBox="0 0 800 500" class="network-svg">
+                        <!-- water treatment plant -->
+                        <rect x="50" y="220" width="60" height="60" rx="8" class="node-wtp"/>
+                        <text x="80" y="255" class="node-label">WTP</text>
+
+                        <!-- main trunk line -->
+                        <line x1="110" y1="250" x2="250" y2="250" class="pipe" id="pipe-main"/>
+
+                        <!-- junction -->
+                        <circle cx="250" cy="250" r="12" class="node-junction"/>
+                        <text x="250" y="280" class="node-label">Junction</text>
+
+                        <!-- north branch -->
+                        <line x1="250" y1="250" x2="400" y2="120" class="pipe" id="pipe-north"/>
+                        <circle cx="400" cy="120" r="10" class="node-sensor" id="node-s001"/>
+                        <text x="400" y="105" class="node-label">S-001</text>
+                        <circle cx="450" cy="80" r="10" class="node-sensor" id="node-s002"/>
+                        <text x="450" y="65" class="node-label">S-002</text>
+                        <line x1="400" y1="120" x2="450" y2="80" class="pipe" id="pipe-n2"/>
+
+                        <!-- central branch -->
+                        <line x1="250" y1="250" x2="450" y2="250" class="pipe" id="pipe-central"/>
+                        <circle cx="450" cy="250" r="10" class="node-sensor" id="node-s003"/>
+                        <text x="450" y="235" class="node-label">S-003</text>
+
+                        <!-- south branch -->
+                        <line x1="250" y1="250" x2="400" y2="380" class="pipe" id="pipe-south"/>
+                        <circle cx="400" cy="380" r="10" class="node-sensor" id="node-s004"/>
+                        <text x="400" y="410" class="node-label">S-004</text>
+
+                        <!-- east branches -->
+                        <line x1="450" y1="250" x2="650" y2="180" class="pipe" id="pipe-east1"/>
+                        <circle cx="650" cy="180" r="10" class="node-sensor" id="node-s005"/>
+                        <text x="650" y="165" class="node-label">S-005</text>
+
+                        <line x1="450" y1="250" x2="650" y2="320" class="pipe" id="pipe-east2"/>
+                        <circle cx="650" cy="320" r="10" class="node-sensor" id="node-s006"/>
+                        <text x="650" y="350" class="node-label">S-006</text>
+
+                        <!-- zone labels -->
+                        <text x="420" y="50" class="zone-label">Rohini (North)</text>
+                        <text x="550" y="165" class="zone-label">Mayur Vihar</text>
+                        <text x="550" y="340" class="zone-label">Connaught Place</text>
+                        <text x="350" y="430" class="zone-label">South Delhi</text>
+                    </svg>
+                    <div class="network-legend">
+                        <span class="legend-item"><span class="dot green"></span> Normal</span>
+                        <span class="legend-item"><span class="dot yellow"></span> Warning</span>
+                        <span class="legend-item"><span class="dot red"></span> Critical</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- analytics tab -->
+            <section id="tab-analytics" class="tab-content">
+                <h2>Pressure Analytics</h2>
+                <div class="chart-controls">
+                    <select id="chart-sensor" onchange="loadChart()">
+                        <option value="S-001">S-001 - WTP Outlet</option>
+                        <option value="S-002">S-002 - North Branch</option>
+                        <option value="S-003">S-003 - Central Junction</option>
+                        <option value="S-004">S-004 - South Branch</option>
+                        <option value="S-005">S-005 - Mayur Vihar</option>
+                        <option value="S-006">S-006 - CP Zone</option>
+                    </select>
+                </div>
+                <div class="chart-container">
+                    <canvas id="pressure-chart" width="800" height="350"></canvas>
+                </div>
+
+                <!-- anomaly summary -->
+                <div class="section-header"><h2>Anomaly Summary</h2></div>
+                <div class="anomaly-stats" id="anomaly-stats">
+                    <div class="stat-box">
+                        <span class="stat-num" id="stat-total">--</span>
+                        <span class="stat-label">Total Readings</span>
+                    </div>
+                    <div class="stat-box">
+                        <span class="stat-num" id="stat-anomalies">--</span>
+                        <span class="stat-label">Anomalies Found</span>
+                    </div>
+                    <div class="stat-box">
+                        <span class="stat-num" id="stat-rate">--</span>
+                        <span class="stat-label">Anomaly Rate</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- predictions tab -->
+            <section id="tab-predictions" class="tab-content">
+                <h2>AI Leak Predictions</h2>
+
+                <!-- pipe health table -->
+                <div class="section-header"><h2>Pipe Health Assessment</h2></div>
+                <div class="table-wrap">
+                    <table class="data-table" id="pipe-table">
+                        <thead>
+                            <tr>
+                                <th>Pipe ID</th>
+                                <th>Location</th>
+                                <th>Age</th>
+                                <th>Material</th>
+                                <th>Failure Prob.</th>
+                                <th>RUL</th>
+                                <th>Priority</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pipe-tbody">
+                            <!-- filled by JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- water loss section -->
+                <div class="section-header"><h2>Water Loss & Financial Impact</h2></div>
+                <div class="water-loss-grid" id="water-loss">
+                    <!-- filled by JS -->
+                </div>
+
+                <!-- model info -->
+                <div class="section-header"><h2>AI Model Info</h2></div>
+                <div class="model-info" id="model-info">
+                    <!-- filled by JS -->
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
